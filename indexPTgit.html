@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ทะเบียนประวัติคนไข้</title>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f1;--panel:#fff;--ink:#17302c;--mute:#5c716d;--line:#cfdad7;--acc:#0f6e66;--acc-ink:#fff;--sel:#dcebe8;--danger:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1917;--panel:#172421;--ink:#e3eeeb;--mute:#93a9a4;--line:#2b3d39;--acc:#4fc3b6;--acc-ink:#0b1513;--sel:#1f3531;--danger:#ff8a80}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:Sarabun,"Noto Sans Thai",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.5}
+.app{display:grid;grid-template-columns:340px 1fr;height:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.top{padding:16px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0 0 12px;font-weight:700}
+.row{display:flex;gap:8px}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+textarea{resize:vertical;min-height:72px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);padding:9px 14px;border-radius:6px}
+button.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
+button.danger{color:var(--danger)}
+#list{overflow:auto;flex:1}
+.item{padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:hover{background:var(--sel)}
+.item.on{background:var(--sel);box-shadow:inset 3px 0 var(--acc)}
+.item b{display:block}
+.item span{color:var(--mute);font-size:14px}
+.tools{padding:12px 16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px}
+.tools button{font-size:14px;padding:6px 10px}
+main{overflow:auto;padding:24px}
+.card{max-width:820px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px}
+.card h2{margin:0 0 4px;font-size:22px}
+.hint{color:var(--mute);margin:0 0 20px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+.full{grid-column:1/-1}
+label{display:block;font-size:14px;font-weight:500;margin-bottom:4px}
+fieldset{border:0;border-top:1px solid var(--line);margin:20px 0 0;padding:16px 0 0}
+legend{font-weight:700;padding:0 8px 0 0}
+.actions{display:flex;gap:8px;margin-top:22px;flex-wrap:wrap}
+.warn{background:var(--sel);border-radius:6px;padding:10px 12px;font-size:14px;margin-bottom:18px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+.back{display:none}
+@media (max-width:760px){
+ .app{grid-template-columns:1fr}
+ aside{display:flex}
+ main{display:none}
+ .app.edit aside{display:none}
+ .app.edit main{display:block;padding:12px}
+ .back{display:inline-block;margin-bottom:12px}
+ .grid{grid-template-columns:1fr}
+ .card{padding:16px}
+}
+@media print{aside,.actions,.back,.warn{display:none}.app{display:block}main{padding:0}.card{border:0}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+ <aside>
+  <div class="top">
+   <h1>ทะเบียนประวัติคนไข้</h1>
+   <div class="row">
+    <input id="q" type="search" placeholder="ค้นหาชื่อ, HN, เบอร์โทร" aria-label="ค้นหา">
+    <button class="primary" id="add">เพิ่ม</button>
+   </div>
+  </div>
+  <div id="list"></div>
+  <div class="tools">
+   <button id="exp">สำรองข้อมูล (JSON)</button>
+   <button id="csv">ส่งออก CSV</button>
+   <button id="imp">นำเข้า</button>
+   <input id="file" type="file" accept=".json" hidden>
+  </div>
+ </aside>
+ <main>
+  <button class="back" id="back">← กลับไปรายชื่อ</button>
+  <div class="card" id="card"></div>
+ </main>
+</div>
+<div id="toast" role="status"></div>
+<script>
+const KEY="patient-records-v1";
+let db=[],cur=null;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function load(){try{db=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){db=[]}}
+function save(){
+ try{localStorage.setItem(KEY,JSON.stringify(db));return true}
+ catch(e){toast("บันทึกไม่สำเร็จ: เบราว์เซอร์ไม่อนุญาตให้เก็บข้อมูล");return false}
+}
+function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),2400)}
+function age(d){if(!d)return"";const b=new Date(d),n=new Date();let a=n.getFullYear()-b.getFullYear();const m=n.getMonth()-b.getMonth();if(m<0||(m===0&&n.getDate()<b.getDate()))a--;return a>=0?a:""}
+function nextHN(){const n=db.map(p=>parseInt(String(p.hn).replace(/\D/g,""))||0);return String(Math.max(0,...n)+1).padStart(6,"0")}
+
+function renderList(){
+ const q=$("#q").value.trim().toLowerCase();
+ const rows=db.filter(p=>[p.hn,p.name,p.phone].join(" ").toLowerCase().includes(q))
+  .sort((a,b)=>a.name.localeCompare(b.name,"th"));
+ $("#list").innerHTML=rows.length?rows.map(p=>`<div class="item ${p.id===cur?"on":""}" data-id="${p.id}" tabindex="0">
+  <b>${esc(p.name)||"(ไม่มีชื่อ)"}</b><span>HN ${esc(p.hn)}${p.dob?" · อายุ "+age(p.dob)+" ปี":""}${p.visits?.length?" · เข้ารับบริการ "+p.visits.length+" ครั้ง":""}</span></div>`).join("")
+  :`<div class="item"><span>${db.length?"ไม่พบรายชื่อที่ค้นหา":"ยังไม่มีข้อมูล กด “เพิ่ม” เพื่อบันทึกคนไข้รายแรก"}</span></div>`;
+}
+
+function field(id,label,val,type="text",cls=""){return `<div class="${cls}"><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val)}"></div>`}
+function area(id,label,val,cls="full"){return `<div class="${cls}"><label for="${id}">${label}</label><textarea id="${id}">${esc(val)}</textarea></div>`}
+
+function visitHTML(v={}){return `<div class="grid visit" style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)">
+ <div><label>วันที่เข้ารับบริการ</label><input class="v-date" type="date" value="${esc(v.date||new Date().toISOString().slice(0,10))}"></div>
+ <div><label>การวินิจฉัย</label><input class="v-dx" value="${esc(v.dx)}"></div>
+ <div class="full"><label>อาการและการตรวจ</label><textarea class="v-sx">${esc(v.sx)}</textarea></div>
+ <div class="full"><label>การรักษา / ยาที่สั่ง / นัดครั้งต่อไป</label><textarea class="v-tx">${esc(v.tx)}</textarea></div>
+ <div class="full"><button type="button" class="danger v-del">ลบการเข้ารับบริการนี้</button></div></div>`}
+
+function renderForm(p){
+ const isNew=!p.id;
+ $("#card").innerHTML=`
+ <h2>${isNew?"เพิ่มคนไข้ใหม่":esc(p.name)}</h2>
+ <p class="hint">${isNew?"กรอกข้อมูลแล้วกด “บันทึก”":"HN "+esc(p.hn)+" · แก้ไขล่าสุด "+new Date(p.updated).toLocaleString("th-TH")}</p>
+ <div class="warn">ข้อมูลถูกเก็บในเบราว์เซอร์เครื่องนี้เท่านั้น ไม่ถูกส่งขึ้นอินเทอร์เน็ต ควรกด “สำรองข้อมูล” เป็นประจำ</div>
+ <form id="f" autocomplete="off">
+  <fieldset style="border:0;padding:0;margin:0"><legend>ข้อมูลทั่วไป</legend><div class="grid">
+   ${field("hn","เลขที่ HN",p.hn||nextHN())}
+   ${field("name","ชื่อ-นามสกุล",p.name)}
+   ${field("dob","วันเกิด",p.dob,"date")}
+   <div><label for="sex">เพศ</label><select id="sex">${["","ชาย","หญิง","อื่นๆ"].map(s=>`<option ${s===p.sex?"selected":""}>${s}</option>`).join("")}</select></div>
+   ${field("phone","เบอร์โทรศัพท์",p.phone,"tel")}
+   ${field("contact","ผู้ติดต่อฉุกเฉิน",p.contact)}
+   ${area("addr","ที่อยู่",p.addr)}
+  </div></fieldset>
+  <fieldset><legend>ประวัติสุขภาพ</legend><div class="grid">
+   ${area("allergy","ประวัติแพ้ยา / แพ้อาหาร",p.allergy)}
+   ${area("chronic","โรคประจำตัว",p.chronic)}
+   ${area("meds","ยาที่ใช้อยู่ประจำ",p.meds)}
+   ${area("surg","ประวัติการผ่าตัด / ประวัติครอบครัว",p.surg)}
+  </div></fieldset>
+  <fieldset><legend>ประวัติการเข้ารับบริการ</legend>
+   <div id="visits">${(p.visits||[]).map(visitHTML).join("")}</div>
+   <div class="actions"><button type="button" id="addv">+ เพิ่มการเข้ารับบริการ</button></div>
+  </fieldset>
+  <div class="actions">
+   <button class="primary" type="submit">บันทึก</button>
+   <button type="button" id="print">พิมพ์</button>
+   ${isNew?"":'<button type="button" class="danger" id="del">ลบคนไข้</button>'}
+  </div>
+ </form>`;
+ $("#f").onsubmit=e=>{e.preventDefault();commit(p)};
+ $("#addv").onclick=()=>{$("#visits").insertAdjacentHTML("afterbegin",visitHTML())};
+ $("#visits").onclick=e=>{if(e.target.classList.contains("v-del")&&confirm("ลบการเข้ารับบริการนี้?"))e.target.closest(".visit").remove()};
+ $("#print").onclick=()=>window.print();
+ if(!isNew)$("#del").onclick=()=>{if(confirm("ลบข้อมูลของ "+p.name+" ถาวร?")){db=db.filter(x=>x.id!==p.id);save();cur=null;showEmpty();renderList();toast("ลบแล้ว")}};
+}
+
+function commit(old){
+ const g=id=>$("#"+id).value.trim();
+ const name=g("name");
+ if(!name){toast("กรุณากรอกชื่อ-นามสกุล");$("#name").focus();return}
+ const hn=g("hn");
+ if(db.some(x=>x.hn===hn&&x.id!==old.id)){toast("เลขที่ HN นี้ถูกใช้แล้ว");$("#hn").focus();return}
+ const visits=[...document.querySelectorAll(".visit")].map(v=>({date:v.querySelector(".v-date").value,dx:v.querySelector(".v-dx").value.trim(),sx:v.querySelector(".v-sx").value.trim(),tx:v.querySelector(".v-tx").value.trim()}))
+  .sort((a,b)=>b.date.localeCompare(a.date));
+ const rec={id:old.id||crypto.randomUUID(),hn,name,dob:g("dob"),sex:$("#sex").value,phone:g("phone"),contact:g("contact"),addr:g("addr"),allergy:g("allergy"),chronic:g("chronic"),meds:g("meds"),surg:g("surg"),visits,updated:Date.now()};
+ const i=db.findIndex(x=>x.id===rec.id);
+ if(i>=0)db[i]=rec;else db.push(rec);
+ if(save()){cur=rec.id;renderList();renderForm(rec);toast("บันทึกแล้ว")}
+}
+
+function showEmpty(){$("#card").innerHTML=`<h2>เลือกคนไข้จากรายชื่อ</h2><p class="hint">หรือกด “เพิ่ม” เพื่อบันทึกคนไข้ใหม่</p>`;$("#app").classList.remove("edit")}
+function open(id){cur=id;const p=db.find(x=>x.id===id);if(p){renderForm(p);renderList();$("#app").classList.add("edit")}}
+
+$("#list").onclick=e=>{const it=e.target.closest(".item[data-id]");if(it)open(it.dataset.id)};
+$("#list").onkeydown=e=>{if(e.key==="Enter"){const it=e.target.closest(".item[data-id]");if(it)open(it.dataset.id)}};
+$("#q").oninput=renderList;
+$("#add").onclick=()=>{cur=null;renderForm({});renderList();$("#app").classList.add("edit");$("#name").focus()};
+$("#back").onclick=()=>$("#app").classList.remove("edit");
+
+function download(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href)}
+const stamp=()=>new Date().toISOString().slice(0,10);
+$("#exp").onclick=()=>{download(`patients-${stamp()}.json`,JSON.stringify(db,null,2),"application/json");toast("สำรองข้อมูลแล้ว")};
+$("#csv").onclick=()=>{
+ const h=["HN","ชื่อ-นามสกุล","วันเกิด","เพศ","โทรศัพท์","แพ้ยา","โรคประจำตัว","ยาประจำ","จำนวนครั้งที่เข้ารับบริการ"];
+ const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+ const rows=db.map(p=>[p.hn,p.name,p.dob,p.sex,p.phone,p.allergy,p.chronic,p.meds,p.visits?.length||0].map(q).join(","));
+ download(`patients-${stamp()}.csv`,"\ufeff"+[h.map(q).join(","),...rows].join("\n"),"text/csv");
+};
+$("#imp").onclick=()=>$("#file").click();
+$("#file").onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{try{
+  const data=JSON.parse(r.result);if(!Array.isArray(data))throw 0;
+  if(!confirm(`นำเข้า ${data.length} รายการ? (รายการที่ id ซ้ำกันจะถูกแทนที่)`))return;
+  data.forEach(x=>{if(!x||!x.id||!x.name)return;const i=db.findIndex(d=>d.id===x.id);i>=0?db[i]=x:db.push(x)});
+  save();renderList();toast("นำเข้าแล้ว");
+ }catch(_){toast("ไฟล์ไม่ถูกต้อง")}};
+ r.readAsText(f);e.target.value="";
+};
+
+load();renderList();showEmpty();
+</script>
+</body>
+</html>
